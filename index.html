@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>A.I.R.O.I. 企業AI導入決策平台 - TONY STUDIO</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Marked.js for Markdown rendering -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Firebase SDKs (使用模組化載入) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, getDocs, doc, deleteDoc, query, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase Setup
+        let app, auth, db, currentUser;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'ai-roi-platform';
+
+        try {
+            const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+            if (firebaseConfig) {
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                const initAuth = async () => {
+                    try {
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await signInWithCustomToken(auth, __initial_auth_token);
+                        } else {
+                            await signInAnonymously(auth);
+                        }
+                    } catch (error) {
+                        console.warn("Auth initialization fallback:", error);
+                    }
+                };
+                
+                initAuth();
+
+                onAuthStateChanged(auth, (user) => {
+                    currentUser = user;
+                    const statusEl = document.getElementById('cloud-status');
+                    if (user && statusEl) {
+                        statusEl.innerHTML = `<i data-lucide="cloud-check" class="w-4 h-4 text-green-500 mr-1"></i> 雲端已連線`;
+                        try { lucide.createIcons(); } catch(e) {}
+                        if(window.fbApp && window.fbApp.loadFromCloud) {
+                            window.fbApp.loadFromCloud(); // 預載觸發
+                        }
+                    }
+                });
+            } else {
+                const statusEl = document.getElementById('cloud-status');
+                if(statusEl) {
+                    statusEl.innerHTML = `<i data-lucide="cloud-off" class="w-4 h-4 text-yellow-500 mr-1"></i> 雲端未設定(僅限本地備份)`;
+                    try { lucide.createIcons(); } catch(e) {}
+                }
+            }
+        } catch (e) {
+            console.warn("Firebase setup skipped in isolated environment.");
+        }
+
+        // Expose Firebase functions to global scope for the main logic
+        window.fbApp = {
+            saveToCloud: async (data) => {
+                if (!currentUser || !db) {
+                    return false;
+                }
+                try {
+                    const colRef = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'evaluations');
+                    await addDoc(colRef, {
+                        ...data,
+                        timestamp: new Date().toISOString()
+                    });
+                    return true;
+                } catch (error) {
+                    console.error("Cloud save error:", error);
+                    return false;
+                }
+            },
+            loadFromCloud: async () => {
+                if (!currentUser || !db) return [];
+                try {
+                    const colRef = collection(db, 'artifacts', appId, 'users', currentUser.uid, 'evaluations');
+                    // Querying all docs. Sorting done in memory per rules to avoid index requirement issues
+                    const querySnapshot = await getDocs(colRef);
+                    let history = [];
+                    querySnapshot.forEach((doc) => {
+                        history.push({ id: doc.id, ...doc.data() });
+                    });
+                    history.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+                    return history;
+                } catch (error) {
+                    console.error("Cloud load error:", error);
+                    return [];
+                }
+            }
+        };
+    </script>
+
+    <style>
+        body { font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background-color: #f8fafc; }
+        .glass-panel { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); border: 1px solid rgba(226, 232, 240, 0.8); }
+        .loading-spinner { border: 4px solid rgba(0, 0, 0, 0.1); border-left-color: #3b82f6; border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .markdown-body h1 { font-size: 1.5rem; font-weight: bold; margin-top: 1.5rem; margin-bottom: 0.5rem; color: #1e293b; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.25rem;}
+        .markdown-body h2 { font-size: 1.25rem; font-weight: bold; margin-top: 1.25rem; margin-bottom: 0.5rem; color: #334155; }
+        .markdown-body h3 { font-size: 1.1rem; font-weight: bold; margin-top: 1rem; margin-bottom: 0.25rem; color: #475569; }
+        .markdown-body p { margin-bottom: 0.75rem; line-height: 1.6; color: #334155; }
+        .markdown-body ul { list-style-type: disc; padding-left: 1.5rem; margin-bottom: 0.75rem; color: #334155; }
+        .markdown-body li { margin-bottom: 0.25rem; }
+        .markdown-body strong { color: #0f172a; font-weight: 600; }
+        .markdown-body blockquote { border-left: 4px solid #cbd5e1; padding-left: 1rem; color: #64748b; font-style: italic; background-color: #f1f5f9; padding: 0.5rem 1rem; border-radius: 0 0.25rem 0.25rem 0;}
+    </style>
+</head>
+<body class="text-slate-800 min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="bg-white shadow-sm border-b border-slate-200">
+        <div class="container mx-auto px-4 py-6">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div class="flex items-center gap-4">
+                    <img src="https://i.postimg.cc/fT2sQW09/1.png" alt="Logo" class="h-12 object-contain">
+                    <div>
+                        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">A.I.R.O.I. 企業 AI 導入決策平台</h1>
+                        <p class="text-sm text-slate-500">從任務盤點、風險評估到導入決策，快速產出企業 AI 行動方案</p>
+                    </div>
+                </div>
+                <div id="cloud-status" class="flex items-center text-xs font-medium text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
+                    <span class="animate-pulse">檢查雲端連線中...</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-4 py-8 flex-grow">
+        
+        <!-- Global API Key Card -->
+        <div class="bg-slate-900 text-white p-4 rounded-xl shadow-md mb-8 flex flex-col md:flex-row justify-between items-center gap-4 border border-slate-700">
+            <div class="flex items-center gap-3">
+                <div class="bg-slate-800 p-2 rounded-lg">
+                    <i data-lucide="key" class="w-6 h-6 text-blue-400"></i>
+                </div>
+                <div>
+                    <h3 class="text-sm font-bold text-white tracking-wide">Gemini API Key 驗證</h3>
+                    <p class="text-xs text-slate-400 mt-0.5">此金鑰僅存放於您的本地瀏覽器中，以確保安全。</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 w-full md:w-auto">
+                <input type="password" id="apiKeyInput" placeholder="請輸入您的 Gemini API Key..." 
+                    class="px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-white text-sm focus:outline-none focus:border-blue-500 w-full md:w-72 transition-colors placeholder-slate-500">
+                <button onclick="saveApiKey()" class="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap shadow-sm">
+                    套用
+                </button>
+                <a href="https://aistudio.google.com/app/apikey" target="_blank" class="text-xs text-blue-400 hover:text-blue-300 underline whitespace-nowrap ml-2 hidden sm:block">
+                    前往取得 Key
+                </a>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            
+            <!-- Left Column: Inputs & TONY Profile -->
+            <div class="lg:col-span-5 space-y-6">
+                
+                <!-- Input Form -->
+                <div class="glass-panel rounded-xl shadow-sm overflow-hidden">
+                    <div class="bg-blue-50 px-6 py-4 border-b border-blue-100 flex justify-between items-center">
+                        <h2 class="text-lg font-bold text-blue-900 flex items-center gap-2">
+                            <i data-lucide="clipboard-list" class="w-5 h-5"></i> 評估參數輸入
+                        </h2>
+                        <button onclick="clearForm()" class="text-xs text-slate-500 hover:text-blue-600 underline">清空表單</button>
+                    </div>
+                    
+                    <form id="evaluationForm" class="p-6 space-y-8 h-[600px] overflow-y-auto custom-scrollbar">
+                        
+                        <!-- Step 1 -->
+                        <section class="space-y-4">
+                            <h3 class="text-md font-semibold text-slate-800 border-l-4 border-blue-500 pl-2">Step 1: 企業基本資料</h3>
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">產業類別</label>
+                                    <input type="text" id="industry" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none" placeholder="例：科技製造、零售...">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">企業規模(人數)</label>
+                                    <select id="size" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none">
+                                        <option value="1-50">1-50人</option>
+                                        <option value="51-200">51-200人</option>
+                                        <option value="201-500">201-500人</option>
+                                        <option value="500+">500人以上</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">組織 AI 成熟度</label>
+                                <select id="maturity" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none">
+                                    <option value="探索期">探索期 (零散使用)</option>
+                                    <option value="試點期">試點期 (部分部門PoC)</option>
+                                    <option value="流程期">流程期 (已入標準流程)</option>
+                                    <option value="平台期">平台期 (跨部門共用)</option>
+                                    <option value="治理期">治理期 (具備完整政策)</option>
+                                </select>
+                            </div>
+                        </section>
+
+                        <!-- Step 2 -->
+                        <section class="space-y-4">
+                            <h3 class="text-md font-semibold text-slate-800 border-l-4 border-blue-500 pl-2">Step 2: 任務盤點與資料提供</h3>
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">導入部門</label>
+                                    <input type="text" id="department" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none" placeholder="例：行銷部、客服部...">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">使用者角色</label>
+                                    <input type="text" id="userRole" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none" placeholder="例：行銷企劃、第一線客服...">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">核心任務描述 <span class="text-red-500">*</span></label>
+                                <textarea id="taskDesc" rows="3" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none resize-none" placeholder="詳細描述希望 AI 協助的具體任務，例如：每週整理客服紀錄並產生分類報表..." required></textarea>
+                            </div>
+                            
+                            <!-- Context Upload Section -->
+                            <div class="bg-slate-50 p-3 rounded border border-slate-200 border-dashed">
+                                <label class="block text-xs font-medium text-slate-600 mb-2 flex items-center gap-1">
+                                    <i data-lucide="paperclip" class="w-3 h-3"></i> 補充背景資料 (支援多模態)
+                                </label>
+                                <div class="mb-2 space-y-1.5">
+                                    <p class="text-[10px] text-slate-500">上傳相關範例、SOP或資料集 (圖片、純文字檔皆可直接解析)。</p>
+                                    <p class="text-[10px] text-blue-700 bg-blue-100/50 p-1.5 rounded inline-block font-medium border border-blue-200 w-full">
+                                        <i data-lucide="info" class="w-3 h-3 inline align-text-bottom mr-0.5"></i> 
+                                        提示：PDF 與音檔 ≦ 20MB 支援「深度解析」；大於 20MB 或 Word 檔則自動轉作「檔名參考」。
+                                    </p>
+                                </div>
+                                <input type="file" id="fileUploads" multiple accept="image/*,.txt,.csv,.md,application/pdf,audio/*" class="w-full text-xs text-slate-500 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-700 transition-colors mb-2 cursor-pointer">
+                                <input type="text" id="urlInput" class="w-full p-2 text-xs border rounded bg-white outline-none focus:ring-1 focus:ring-blue-500" placeholder="或貼上參考網頁連結 (URL)">
+                                <div id="fileListDisplay" class="mt-2 flex flex-wrap gap-1"></div>
+                            </div>
+                        </section>
+
+                        <!-- 新增 Step 3: AI 代理與系統連動評估 -->
+                        <section class="space-y-4">
+                            <h3 class="text-md font-semibold text-slate-800 border-l-4 border-indigo-500 pl-2">Step 3: AI 代理 (Agent) 與自主性評估</h3>
+                            <div class="bg-indigo-50 p-3 rounded border border-indigo-100 mb-3">
+                                <p class="text-[11px] text-indigo-700 leading-relaxed">
+                                    <i data-lucide="bot-message-square" class="w-3 h-3 inline"></i> 評估是否需要導入 <strong>AI Agent (代理)</strong>：Agent 不僅能生成內容，更能「自主規劃步驟、呼叫外部工具(API)、並跨系統執行動作」。
+                                </p>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">期望的 AI 介入程度</label>
+                                    <select id="agentRole" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none">
+                                        <option value="generator">僅生成建議 (提供草稿/解答，由人類執行)</option>
+                                        <option value="copilot">副駕模式 Copilot (人機協作，逐步引導與確認)</option>
+                                        <option value="agent">全自動代理 Agent (AI自主規劃與跨系統操作)</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">系統連動需求 (API/工具)</label>
+                                    <select id="systemIntegration" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none">
+                                        <option value="none">無 (僅處理上方提供的文字與檔案)</option>
+                                        <option value="read">單向讀取 (搜尋網頁、撈取內部 DB/API 數據)</option>
+                                        <option value="write">雙向讀寫 (自動發信、更新 CRM、觸發其他系統)</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- 原 Step 3 改為 Step 4 -->
+                        <section class="space-y-4">
+                            <h3 class="text-md font-semibold text-slate-800 border-l-4 border-blue-500 pl-2">Step 4: 資料風險與紅線評估</h3>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">資料敏感程度</label>
+                                <select id="dataRisk" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none">
+                                    <option value="low">低風險 (公開資料、行銷素材)</option>
+                                    <option value="medium">中風險 (內部一般營運資料)</option>
+                                    <option value="high">高風險 (個資、財務、醫療、商機密)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">錯誤容忍度與審核</label>
+                                <select id="errorTolerance" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none">
+                                    <option value="high">高 (可全自動，錯誤不影響營運)</option>
+                                    <option value="medium">中 (需人工事後修正或確認)</option>
+                                    <option value="low">低 (錯誤成本極高，必須嚴格卡控)</option>
+                                </select>
+                            </div>
+                            
+                            <!-- 升級後的紅線評估區塊 -->
+                            <div class="bg-red-50 p-4 rounded border border-red-200 shadow-sm">
+                                <label class="block text-sm font-bold text-red-800 mb-1 flex items-center gap-1.5">
+                                    <i data-lucide="alert-triangle" class="w-4 h-4"></i> 法規與資安紅線評估
+                                </label>
+                                <p class="text-[11px] text-red-600 mb-3 leading-relaxed">
+                                    這三項是企業導入 AI 的「絕對領域」。若任務包含以下任一情境，系統將強制降級為「輔助型 AI (必須有人工覆核)」，禁止全自動執行。
+                                </p>
+                                
+                                <div class="space-y-3">
+                                    <label class="flex items-start gap-2.5 cursor-pointer group">
+                                        <input type="checkbox" class="redline-check mt-0.5 rounded border-red-300 text-red-600 focus:ring-red-500" value="涉及個資或健康數據"> 
+                                        <div>
+                                            <span class="block text-sm font-bold text-slate-800 group-hover:text-red-700 transition-colors">觸碰敏感隱私與個資</span>
+                                            <span class="block text-[11px] text-slate-500 mt-0.5 leading-tight">
+                                                例如：AI 需要讀取或處理客戶真實姓名、身分證字號、信用卡明細、醫療病歷或薪資等受個資法保護之資料。
+                                            </span>
+                                        </div>
+                                    </label>
+                                    <label class="flex items-start gap-2.5 cursor-pointer group">
+                                        <input type="checkbox" class="redline-check mt-0.5 rounded border-red-300 text-red-600 focus:ring-red-500" value="自動決策或簽署"> 
+                                        <div>
+                                            <span class="block text-sm font-bold text-slate-800 group-hover:text-red-700 transition-colors">自動執行重大權益決策</span>
+                                            <span class="block text-[11px] text-slate-500 mt-0.5 leading-tight">
+                                                例如：讓 AI「自行決定」是否核准貸款、錄取/解僱員工，或讓 AI 自動回覆並簽署具備法律效力的合約。
+                                            </span>
+                                        </div>
+                                    </label>
+                                    <label class="flex items-start gap-2.5 cursor-pointer group">
+                                        <input type="checkbox" class="redline-check mt-0.5 rounded border-red-300 text-red-600 focus:ring-red-500" value="直接修改核心系統"> 
+                                        <div>
+                                            <span class="block text-sm font-bold text-slate-800 group-hover:text-red-700 transition-colors">無人監督修改核心系統</span>
+                                            <span class="block text-[11px] text-slate-500 mt-0.5 leading-tight">
+                                                例如：AI 算出的結果不經人類確認，就直接寫入企業 ERP、財務帳本，或是直接刪除/修改資料庫內容。
+                                            </span>
+                                        </div>
+                                    </label>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- 原 Step 4 改為 Step 5 -->
+                        <section class="space-y-4 pb-4">
+                            <h3 class="text-md font-semibold text-slate-800 border-l-4 border-blue-500 pl-2">Step 5: 成本與效益預估</h3>
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">每月任務處理量</label>
+                                    <input type="number" id="monthlyVolume" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none" placeholder="例: 100" value="100">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-slate-600 mb-1">預估AI節省時間(%)</label>
+                                    <input type="number" id="timeSavedPct" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none" placeholder="例: 50" value="50">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-slate-600 mb-1">期待的商業 KPI</label>
+                                <input type="text" id="targetKpi" class="w-full p-2 text-sm border rounded bg-slate-50 focus:bg-white outline-none" placeholder="例：製作時間降低50%、產量提升2倍">
+                            </div>
+                        </section>
+
+                    </form>
+                    
+                    <div class="p-4 bg-slate-50 border-t border-slate-200">
+                        <button onclick="generateEvaluation()" class="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow transition-all flex justify-center items-center gap-2">
+                            <i data-lucide="bot" class="w-5 h-5"></i> 產出 AI 導入評估報告
+                        </button>
+                    </div>
+                </div>
+
+                <!-- TONY Profile Card -->
+                <div class="glass-panel rounded-xl shadow-sm p-6 mt-6">
+                    <div class="flex items-start gap-4">
+                        <img src="https://i.postimg.cc/Gh8Zt7SX/S_56844323.jpg" alt="TONY 老師" class="w-20 h-20 rounded-full object-cover shadow-md border-2 border-white" onerror="this.src='https://via.placeholder.com/80x80?text=TONY';">
+                        <div>
+                            <h3 class="text-lg font-bold text-slate-900">TONY 楊文澤 老師</h3>
+                            <p class="text-sm text-blue-600 font-medium mb-2">資深數位行銷科技顧問 | 生成式 AI 創作者</p>
+                            <div class="text-xs text-slate-600 space-y-1">
+                                <p><strong>現職：</strong>龍華科大 數位行銷講師 / 智策慧 品牌行銷科技顧問</p>
+                                <p><strong>經歷：</strong>脈動心聯 創辦人暨執行長 / 宏碁集團建碁 整合營銷處處長 / 企業發言人</p>
+                                <p><strong>專長：</strong>企業 AI 導入框架設計、行銷科技、商業創新與授課。</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- Right Column: Output & Controls -->
+            <div class="lg:col-span-7 space-y-6 flex flex-col h-full">
+                
+                <!-- Tools Panel -->
+                <div class="glass-panel rounded-xl shadow-sm p-3 flex flex-wrap justify-between items-center gap-2">
+                    <div class="flex gap-2">
+                        <button onclick="exportToWord()" class="px-3 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 rounded text-sm font-medium flex items-center gap-1 transition-colors" title="存成 Word 檔">
+                            <i data-lucide="file-text" class="w-4 h-4"></i> 下載 Word
+                        </button>
+                        <button onclick="copyContent()" class="px-3 py-1.5 bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200 rounded text-sm font-medium flex items-center gap-1 transition-colors" title="複製內容">
+                            <i data-lucide="copy" class="w-4 h-4"></i> 複製
+                        </button>
+                    </div>
+                    <div class="flex gap-2 border-l border-slate-200 pl-2">
+                        <!-- 雲端儲存按鈕 -->
+                        <button onclick="manualSaveToCloud()" class="px-3 py-1.5 bg-green-50 text-green-700 hover:bg-green-100 border border-green-200 rounded text-xs flex items-center gap-1 transition-colors shadow-sm" title="主動儲存至雲端">
+                            <span id="cloudSaveIcon" class="flex items-center"><i data-lucide="cloud-upload" class="w-3 h-3"></i></span> 雲端儲存
+                        </button>
+                        
+                        <button onclick="exportJSON()" class="px-3 py-1.5 bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200 rounded text-xs flex items-center gap-1" title="離線下載備份">
+                            <i data-lucide="download" class="w-3 h-3"></i> 離線備份
+                        </button>
+                        <label class="px-3 py-1.5 bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200 rounded text-xs flex items-center gap-1 cursor-pointer" title="載入離線備份">
+                            <i data-lucide="upload" class="w-3 h-3"></i> 載入備份
+                            <input type="file" class="hidden" accept=".json" onchange="importJSON(event)">
+                        </label>
+                        <button onclick="toggleHistoryModal()" class="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 rounded text-xs flex items-center gap-1">
+                            <i data-lucide="history" class="w-3 h-3"></i> 歷史紀錄
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Report Display Area -->
+                <div class="glass-panel rounded-xl shadow-sm flex-grow flex flex-col overflow-hidden min-h-[600px]">
+                    <div class="bg-slate-50 px-6 py-3 border-b border-slate-200 flex justify-between items-center">
+                        <h2 class="text-md font-bold text-slate-800 flex items-center gap-2">
+                            <i data-lucide="file-check" class="w-5 h-5 text-green-600"></i> AI 決策健檢報告
+                        </h2>
+                        <span id="scoreBadge" class="hidden px-2 py-1 rounded text-xs font-bold text-white bg-blue-600">分數: -</span>
+                    </div>
+                    
+                    <div id="reportContent" class="p-8 overflow-y-auto bg-white custom-scrollbar flex-grow relative">
+                        <!-- Loading State -->
+                        <div id="loadingState" class="hidden absolute inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center z-10">
+                            <div class="loading-spinner mb-4"></div>
+                            <p class="text-slate-600 font-medium">顧問 AI 正在進行 A.I.R.O.I. 深度分析...</p>
+                            <p class="text-xs text-slate-400 mt-2">評估任務適配度、風險與建議模型中</p>
+                        </div>
+                        
+                        <!-- Empty State -->
+                        <div id="emptyState" class="h-full flex flex-col items-center justify-center text-slate-400">
+                            <i data-lucide="layout-dashboard" class="w-16 h-16 mb-4 text-slate-200"></i>
+                            <p>請填寫左側參數並點擊「產出 AI 導入評估報告」</p>
+                        </div>
+
+                        <!-- Rendered Markdown -->
+                        <div id="markdownOutput" class="markdown-body hidden"></div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-slate-900 text-slate-400 py-6 text-center text-sm mt-auto border-t border-slate-800">
+        <p>© 2026 TONY STUDIO. 本教材由 TONY STUDIO 楊文澤顧問設計. All Rights Reserved.</p>
+    </footer>
+
+    <!-- History Modal -->
+    <div id="historyModal" class="hidden fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center">
+        <div class="bg-white rounded-xl shadow-2xl w-11/12 max-w-2xl max-h-[80vh] flex flex-col">
+            <div class="p-4 border-b flex justify-between items-center">
+                <h3 class="font-bold text-lg flex items-center gap-2"><i data-lucide="history"></i> 雲端評估紀錄</h3>
+                <button onclick="toggleHistoryModal()" class="text-slate-500 hover:text-red-500"><i data-lucide="x"></i></button>
+            </div>
+            <div class="p-4 overflow-y-auto flex-grow" id="historyList">
+                <div class="text-center text-slate-500 py-8">載入中或無紀錄...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Message Toast -->
+    <div id="toast" class="fixed bottom-4 right-4 transform transition-transform duration-300 translate-y-20 opacity-0 bg-slate-800 text-white px-4 py-2 rounded shadow-lg flex items-center gap-2 z-50">
+        <span id="toastIcon"></span>
+        <span id="toastMsg" class="text-sm"></span>
+    </div>
+
+    <!-- Application Script -->
+    <script>
+        // DOM 載入後初始化圖示 (加上 try-catch 防呆)
+        document.addEventListener('DOMContentLoaded', () => {
+            try { lucide.createIcons(); } catch(e) { console.warn('Lucide icons load pending...'); }
+            initApp();
+        });
+
+        // Store API Key securely in memory
+        let currentApiKey = "";
+        let uploadedFilesData = []; 
+        let fileIdCounter = 0;
+        let currentReportHtml = "";
+        let currentReportMarkdown = ""; 
+        
+        // 設定檔案大小上限為 20MB
+        const MAX_FILE_SIZE = 20 * 1024 * 1024; 
+
+        // File Upload Handler
+        document.getElementById('fileUploads').addEventListener('change', async function(e) {
+            const files = Array.from(e.target.files);
+
+            for (let file of files) {
+                const fileId = 'file_' + fileIdCounter++;
+                let fileData = { id: fileId, name: file.name, type: file.type, size: file.size };
+
+                if (file.type.startsWith('image/')) {
+                    const base64 = await readFileAsBase64(file);
+                    const rawBase64 = base64.split(',')[1];
+                    fileData.content = { inlineData: { data: rawBase64, mimeType: file.type } };
+                    fileData.badgeStyle = 'bg-blue-100 text-blue-800 border-blue-200';
+                    fileData.status = '視覺解析';
+                    fileData.icon = 'image';
+                } else if (file.type === 'text/plain' || file.type === 'text/csv' || file.name.endsWith('.md') || file.name.endsWith('.json')) {
+                    const text = await readFileAsText(file);
+                    fileData.content = { text: `\n[附件資料 ${file.name} 內容]:\n${text}\n` };
+                    fileData.badgeStyle = 'bg-blue-100 text-blue-800 border-blue-200';
+                    fileData.status = '內文解析';
+                    fileData.icon = 'file-text';
+                } else if (file.type === 'application/pdf' || file.type.startsWith('audio/')) {
+                    if (file.size <= MAX_FILE_SIZE) {
+                        try {
+                            const base64 = await readFileAsBase64(file);
+                            const rawBase64 = base64.split(',')[1];
+                            fileData.content = { inlineData: { data: rawBase64, mimeType: file.type } };
+                            fileData.badgeStyle = 'bg-purple-100 text-purple-800 border-purple-200';
+                            fileData.status = '深度解析';
+                            fileData.icon = 'brain-circuit';
+                        } catch (err) {
+                            fileData.content = { text: `\n[使用者已提供文件: ${file.name}，請在評估時視為企業具備此資產]\n` };
+                            fileData.badgeStyle = 'bg-slate-100 text-slate-600 border-slate-200';
+                            fileData.status = '讀取失敗改為檔名參考';
+                            fileData.icon = 'file';
+                        }
+                    } else {
+                        fileData.content = { text: `\n[使用者已提供龐大資產文件: ${file.name} (大於20MB)，請在評估「資料可用度」時視為重要內部資源]\n` };
+                        fileData.badgeStyle = 'bg-slate-100 text-slate-600 border-slate-200';
+                        fileData.status = '容量過大(僅檔名參考)';
+                        fileData.icon = 'file-archive';
+                    }
+                } else {
+                    fileData.content = { text: `\n[使用者已提供企業資產文件: ${file.name}，請在評估時將此納入「資料可用度」考量]\n` };
+                    fileData.badgeStyle = 'bg-slate-100 text-slate-600 border-slate-200';
+                    fileData.status = '僅檔名參考';
+                    fileData.icon = 'file-question';
+                }
+                
+                uploadedFilesData.push(fileData);
+            }
+            
+            e.target.value = '';
+            renderFileList();
+        });
+
+        function renderFileList() {
+            const display = document.getElementById('fileListDisplay');
+            display.innerHTML = '';
+            
+            uploadedFilesData.forEach((fileItem, index) => {
+                const badge = document.createElement('span');
+                badge.className = `inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded shadow-sm border ${fileItem.badgeStyle}`;
+                badge.innerHTML = `
+                    <i data-lucide="${fileItem.icon}" class="w-3.5 h-3.5 opacity-80"></i> 
+                    <div class="flex flex-col">
+                        <span class="max-w-[140px] truncate font-medium" title="${fileItem.name}">${fileItem.name}</span>
+                        <span class="text-[9px] opacity-75">${fileItem.status}</span>
+                    </div>
+                    <button type="button" onclick="removeFile(${index})" class="hover:bg-white/50 rounded-full ml-1 p-1 transition-colors focus:outline-none" title="移除檔案">
+                        <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                    </button>
+                `;
+                display.appendChild(badge);
+            });
+            try { lucide.createIcons(); } catch(e) {}
+        }
+
+        window.removeFile = function(index) {
+            uploadedFilesData.splice(index, 1);
+            renderFileList();
+        }
+
+        function readFileAsBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = error => reject(error);
+                reader.readAsDataURL(file);
+            });
+        }
+        function readFileAsText(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = error => reject(error);
+                reader.readAsText(file);
+            });
+        }
+
+        function initApp() {
+            const savedKey = sessionStorage.getItem('gemini_api_key');
+            if (savedKey) {
+                currentApiKey = savedKey;
+                document.getElementById('apiKeyInput').value = '********'; 
+            }
+        }
+
+        function saveApiKey() {
+            const input = document.getElementById('apiKeyInput').value.trim();
+            if (input && input !== '********') {
+                currentApiKey = input;
+                sessionStorage.setItem('gemini_api_key', currentApiKey);
+                document.getElementById('apiKeyInput').value = '********';
+                showToast('API Key 已暫存', 'success');
+            } else if (input === '') {
+                currentApiKey = '';
+                sessionStorage.removeItem('gemini_api_key');
+                showToast('API Key 已清除', 'success');
+            }
+        }
+
+        function showToast(message, type = 'info') {
+            const toast = document.getElementById('toast');
+            document.getElementById('toastMsg').innerText = message;
+            
+            const iconHTML = type === 'success' ? '<i data-lucide="check-circle" class="text-green-400"></i>' : 
+                             type === 'error' ? '<i data-lucide="alert-circle" class="text-red-400"></i>' : 
+                             '<i data-lucide="info" class="text-blue-400"></i>';
+            document.getElementById('toastIcon').innerHTML = iconHTML;
+            try { lucide.createIcons(); } catch(e) {}
+
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+
+        function clearForm() {
+            document.getElementById('evaluationForm').reset();
+            document.getElementById('fileListDisplay').innerHTML = '';
+            uploadedFilesData = [];
+            currentReportMarkdown = "";
+            currentReportHtml = "";
+            document.getElementById('emptyState').classList.remove('hidden');
+            document.getElementById('markdownOutput').classList.add('hidden');
+            document.getElementById('scoreBadge').classList.add('hidden');
+            showToast('表單已清空');
+        }
+
+        // 新增擷取表單資料的共用函式，避免重複程式碼並加入 Agent 欄位
+        function getFormData() {
+            const taskDesc = document.getElementById('taskDesc').value.trim();
+            const redLines = Array.from(document.querySelectorAll('.redline-check:checked')).map(cb => cb.value);
+            return {
+                industry: document.getElementById('industry').value || '未提供',
+                size: document.getElementById('size').value,
+                maturity: document.getElementById('maturity').value,
+                department: document.getElementById('department').value || '未提供',
+                userRole: document.getElementById('userRole').value || '未提供',
+                taskDesc: taskDesc,
+                urlInput: document.getElementById('urlInput').value,
+                agentRole: document.getElementById('agentRole').value,
+                systemIntegration: document.getElementById('systemIntegration').value,
+                dataRisk: document.getElementById('dataRisk').value,
+                errorTolerance: document.getElementById('errorTolerance').value,
+                redLines: redLines,
+                monthlyVolume: document.getElementById('monthlyVolume').value || 0,
+                timeSavedPct: document.getElementById('timeSavedPct').value || 0,
+                targetKpi: document.getElementById('targetKpi').value || '未提供',
+            };
+        }
+
+        function calculateScore(formData, redLines) {
+            let score = 100;
+            let deductionReason = [];
+            
+            if (formData.dataRisk === 'high') { score -= 15; deductionReason.push('資料風險高'); }
+            else if (formData.dataRisk === 'medium') { score -= 5; }
+
+            if (formData.errorTolerance === 'low') { score -= 10; deductionReason.push('錯誤容忍度低'); }
+
+            // 新增 Agent 相關風險扣分邏輯
+            if (formData.agentRole === 'agent' && formData.systemIntegration === 'write') { 
+                score -= 10; 
+                deductionReason.push('Agent 具備寫入權限 (需極高防護)'); 
+            }
+
+            if (redLines.length > 0) {
+                score -= 20; 
+                deductionReason.push('觸碰企業紅線(需強人工介入)');
+            }
+
+            if (formData.maturity === '探索期') { score -= 5; }
+
+            let grade = 'A';
+            let recommendation = '優先導入';
+            
+            if (score >= 80) { grade = 'A'; recommendation = '優先導入'; }
+            else if (score >= 65) { grade = 'B'; recommendation = '小規模試點 (PoC)'; }
+            else if (score >= 50) { grade = 'C'; recommendation = '條件式導入 (需嚴格控制)'; }
+            else { grade = 'D'; recommendation = '暫不建議導入'; }
+
+            if (redLines.length > 0 && grade === 'A') {
+                grade = 'B'; 
+                recommendation = '降級為小規模試點(因觸碰紅線)';
+            }
+
+            return { score, grade, recommendation, deductionReason };
+        }
+
+        async function manualSaveToCloud() {
+            if (!window.fbApp || !window.fbApp.saveToCloud) {
+                return showToast('雲端連線尚未建立或不支援', 'error');
+            }
+
+            const taskDesc = document.getElementById('taskDesc').value.trim();
+            if (!taskDesc && !currentReportMarkdown) {
+                return showToast('請先填寫任務或產生報告再儲存', 'error');
+            }
+
+            const formData = getFormData();
+            const ruleEngineResult = calculateScore(formData, formData.redLines);
+            
+            const iconContainer = document.getElementById('cloudSaveIcon');
+            const originalIcon = iconContainer.innerHTML;
+            iconContainer.innerHTML = '<div class="loading-spinner border-green-500 w-3 h-3 border-2 mb-0"></div>';
+
+            try {
+                const success = await window.fbApp.saveToCloud({
+                    formData: formData,
+                    scoreData: ruleEngineResult,
+                    reportText: currentReportMarkdown || "" 
+                });
+                if(success) showToast('已成功儲存至雲端', 'success');
+            } finally {
+                iconContainer.innerHTML = originalIcon;
+                try { lucide.createIcons(); } catch(e) {}
+            }
+        }
+
+        async function generateEvaluation() {
+            if (!currentApiKey) {
+                showToast('請先在畫面上方輸入 Gemini API Key', 'error');
+                return;
+            }
+
+            const taskDesc = document.getElementById('taskDesc').value.trim();
+            if (!taskDesc) {
+                showToast('請輸入核心任務描述', 'error');
+                return;
+            }
+
+            const formData = getFormData();
+            const ruleEngineResult = calculateScore(formData, formData.redLines);
+
+            document.getElementById('emptyState').classList.add('hidden');
+            document.getElementById('markdownOutput').classList.add('hidden');
+            document.getElementById('loadingState').classList.remove('hidden');
+
+            const systemPrompt = `你現在是 TONY 楊文澤 老師，一位資深數位行銷科技顧問與 AI 導入專家。
+請根據 A.I.R.O.I. 企業 AI 導入評估模型撰寫一份專業決策報告。
+語氣：專業顧問、客觀、具洞察力、條理分明。使用 Markdown 格式。
+約束條件：
+1. 必須明確列出：(1)管理摘要 (2)建議架構與模型選型 (Build/Buy/Subscribe) (3)流程設計與人工審核節點 (4)降級策略與備援機制 (5)預估KPI。
+2. 針對【建議架構】，請依據使用者的「期望AI介入程度」與「系統連動需求」，明確判定該場景應採用【基礎 LLM 生成】、【RAG 檢索增強】、【Copilot 副駕協作】還是【AI Agent 全自動代理】。若建議採用 AI Agent，必須具體列出該 Agent 需要配備哪些工具 (Tools/APIs) 以及自主執行的邊界防護。
+3. 規則引擎已經給出初步判定：總分 ${ruleEngineResult.score}，等級 ${ruleEngineResult.grade}，建議 [${ruleEngineResult.recommendation}]。請在報告開頭融入此結論。
+4. 若觸碰紅線 (${formData.redLines.join(', ')}) 或 Agent 具備外部寫入權限，必須「強烈警告」並設計 Human-in-the-loop (HITL) 人工覆核機制。`;
+
+            let userContentText = `企業背景：${formData.industry}, 規模 ${formData.size}, AI成熟度：${formData.maturity}
+任務：${formData.department} 的 ${formData.userRole} 要執行「${formData.taskDesc}」
+AI代理與連動：期望介入程度=${formData.agentRole}, 系統連動需求=${formData.systemIntegration}
+風險設定：資料風險 ${formData.dataRisk}, 錯誤容忍度 ${formData.errorTolerance}
+商業目標：每月處理 ${formData.monthlyVolume} 件, 期望節省 ${formData.timeSavedPct}% 時間, KPI: ${formData.targetKpi}
+附加網址資訊：${formData.urlInput}`;
+
+            let parts = [{ text: userContentText }];
+            if (uploadedFilesData.length > 0) {
+                parts = parts.concat(uploadedFilesData.map(f => f.content));
+            }
+
+            const payload = {
+                contents: [{ role: "user", parts: parts }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: { temperature: 0.7 }
+            };
+
+            try {
+                const response = await callGeminiWithBackoff(payload);
+                const responseText = response.candidates[0].content.parts[0].text;
+                currentReportMarkdown = responseText; 
+                
+                // 確認 marked 套件是否有成功載入，否則作基本排版替換
+                let htmlContent = "";
+                try {
+                    htmlContent = marked.parse(responseText);
+                } catch (markdownError) {
+                    htmlContent = `<pre style="white-space: pre-wrap; font-family: inherit;">${responseText}</pre>`;
+                }
+                
+                document.getElementById('markdownOutput').innerHTML = htmlContent;
+                currentReportHtml = htmlContent; 
+
+                document.getElementById('loadingState').classList.add('hidden');
+                document.getElementById('markdownOutput').classList.remove('hidden');
+                
+                const badge = document.getElementById('scoreBadge');
+                badge.classList.remove('hidden');
+                badge.innerText = `顧問評分: ${ruleEngineResult.score} (${ruleEngineResult.grade}級)`;
+                badge.className = `px-2 py-1 rounded text-xs font-bold text-white block ${
+                    ruleEngineResult.grade === 'A' ? 'bg-green-600' : 
+                    ruleEngineResult.grade === 'B' ? 'bg-blue-600' : 
+                    ruleEngineResult.grade === 'C' ? 'bg-yellow-500' : 'bg-red-600'
+                }`;
+
+                if (window.fbApp && window.fbApp.saveToCloud) {
+                    await window.fbApp.saveToCloud({
+                        formData: formData,
+                        scoreData: ruleEngineResult,
+                        reportText: currentReportMarkdown
+                    });
+                }
+
+            } catch (error) {
+                console.error("API Error:", error);
+                document.getElementById('loadingState').classList.add('hidden');
+                document.getElementById('emptyState').classList.remove('hidden');
+                showToast('產生失敗：' + error.message, 'error');
+            }
+        }
+
+        async function callGeminiWithBackoff(payload, maxRetries = 5) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=${currentApiKey}`;
+            const delays = [1000, 2000, 4000, 8000, 16000];
+
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    
+                    if (!response.ok) {
+                        const err = await response.json();
+                        throw new Error(err.error?.message || 'API request failed');
+                    }
+                    
+                    return await response.json();
+                } catch (error) {
+                    if (i === maxRetries - 1) throw error;
+                    await new Promise(res => setTimeout(res, delays[i]));
+                }
+            }
+        }
+
+        function copyContent() {
+            const content = document.getElementById('markdownOutput').innerText;
+            if (!content) return showToast('沒有可複製的內容', 'error');
+            
+            try {
+                navigator.clipboard.writeText(content).then(() => {
+                    showToast('報告已複製到剪貼簿', 'success');
+                }).catch(err => { fallbackCopy(content); });
+            } catch(e) {
+                fallbackCopy(content);
+            }
+        }
+        
+        function fallbackCopy(content) {
+            const textArea = document.createElement("textarea");
+            textArea.value = content;
+            document.body.appendChild(textArea);
+            textArea.select();
+            try {
+                document.execCommand('copy');
+                showToast('報告已複製', 'success');
+            } catch (ex) {
+                showToast('複製失敗，請手動圈選', 'error');
+            }
+            document.body.removeChild(textArea);
+        }
+
+        function exportToWord() {
+            if (!currentReportHtml) {
+                return showToast('請先產生報告再匯出', 'error');
+            }
+            
+            const preHtml = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+            <head>
+                <meta charset='utf-8'>
+                <title>AI 導入評估報告</title>
+                <style>
+                    body { font-family: '微軟正黑體', Arial, sans-serif; }
+                    h1 { font-size: 24pt; color: #1e293b; border-bottom: 1px solid #ccc; padding-bottom: 5px; }
+                    h2 { font-size: 18pt; color: #334155; margin-top: 20px;}
+                    h3 { font-size: 14pt; color: #475569; }
+                    p { font-size: 12pt; line-height: 1.5; }
+                </style>
+            </head><body>
+            <h1>A.I.R.O.I. 企業AI導入決策報告</h1>
+            <p><strong>顧問：</strong>TONY 楊文澤 老師</p>
+            <hr>
+            `;
+            const postHtml = "</body></html>";
+            const html = preHtml + currentReportHtml + postHtml;
+
+            const url = 'data:application/vnd.ms-word;charset=utf-8,' + encodeURIComponent(html);
+            const downloadLink = document.createElement("a");
+            document.body.appendChild(downloadLink);
+            downloadLink.href = url;
+            downloadLink.download = `AI_導入評估報告_${new Date().getTime()}.doc`;
+            downloadLink.click();
+            document.body.removeChild(downloadLink);
+            
+            showToast('Word檔案已下載', 'success');
+        }
+
+        function exportJSON() {
+            const task = document.getElementById('taskDesc').value;
+            if(!task && !currentReportMarkdown) return showToast('沒有資料可備份', 'error');
+
+            const backupData = {
+                timestamp: new Date().toISOString(),
+                formData: {
+                    department: document.getElementById('department').value,
+                    taskDesc: task
+                },
+                reportText: currentReportMarkdown
+            };
+
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify([backupData]));
+            const downloadAnchorNode = document.createElement('a');
+            downloadAnchorNode.setAttribute("href", dataStr);
+            downloadAnchorNode.setAttribute("download", `AI_ROI_備份_${new Date().toISOString().slice(0,10)}.json`);
+            document.body.appendChild(downloadAnchorNode);
+            downloadAnchorNode.click();
+            downloadAnchorNode.remove();
+            showToast('離線備份已下載', 'success');
+        }
+
+        function importJSON(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    if (data && data.length > 0) {
+                        const item = data[0];
+                        document.getElementById('taskDesc').value = item.formData?.taskDesc || '';
+                        document.getElementById('department').value = item.formData?.department || '';
+                        if (item.reportText) {
+                            currentReportMarkdown = item.reportText; 
+                            document.getElementById('emptyState').classList.add('hidden');
+                            document.getElementById('markdownOutput').classList.remove('hidden');
+                            try {
+                                document.getElementById('markdownOutput').innerHTML = marked.parse(item.reportText);
+                            } catch (e) {
+                                document.getElementById('markdownOutput').innerHTML = `<pre style="white-space: pre-wrap; font-family: inherit;">${item.reportText}</pre>`;
+                            }
+                            currentReportHtml = document.getElementById('markdownOutput').innerHTML;
+                        }
+                        showToast('備份載入成功', 'success');
+                    }
+                } catch (err) {
+                    showToast('檔案格式錯誤', 'error');
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        async function loadHistoryFromCloud() {
+            if (!window.fbApp || !window.fbApp.loadFromCloud) return;
+            const listEl = document.getElementById('historyList');
+            
+            try {
+                const history = await window.fbApp.loadFromCloud();
+                if (history.length === 0) {
+                    listEl.innerHTML = '<div class="text-center text-slate-500 py-8">目前無雲端紀錄</div>';
+                    return;
+                }
+
+                listEl.innerHTML = history.map(item => `
+                    <div class="border-b py-3 px-2 hover:bg-slate-50 cursor-pointer flex justify-between items-center" onclick="loadHistoryItem('${btoa(encodeURIComponent(JSON.stringify(item)))}')">
+                        <div>
+                            <div class="font-medium text-slate-800">${item.formData?.department || '未命名'} - ${item.formData?.taskDesc?.substring(0, 20)}...</div>
+                            <div class="text-xs text-slate-500">${new Date(item.timestamp).toLocaleString()} | 評分: ${item.scoreData?.score || '-'}</div>
+                        </div>
+                        <button class="text-blue-500 text-sm font-bold">載入</button>
+                    </div>
+                `).join('');
+            } catch(e) {
+                listEl.innerHTML = '<div class="text-center text-red-500 py-8">讀取紀錄失敗，請檢查連線。</div>';
+            }
+        }
+
+        function toggleHistoryModal() {
+            const modal = document.getElementById('historyModal');
+            modal.classList.toggle('hidden');
+            if(!modal.classList.contains('hidden')){
+                 loadHistoryFromCloud();
+            }
+        }
+
+        window.loadHistoryItem = function(encodedData) {
+            try {
+                const item = JSON.parse(decodeURIComponent(atob(encodedData)));
+                
+                if(item.formData) {
+                   if(document.getElementById('department')) document.getElementById('department').value = item.formData.department || '';
+                   if(document.getElementById('taskDesc')) document.getElementById('taskDesc').value = item.formData.taskDesc || '';
+                   if(document.getElementById('industry')) document.getElementById('industry').value = item.formData.industry || '';
+                   if(document.getElementById('agentRole')) document.getElementById('agentRole').value = item.formData.agentRole || 'generator';
+                   if(document.getElementById('systemIntegration')) document.getElementById('systemIntegration').value = item.formData.systemIntegration || 'none';
+                }
+
+                if(item.reportText) {
+                    currentReportMarkdown = item.reportText; 
+                    document.getElementById('emptyState').classList.add('hidden');
+                    document.getElementById('markdownOutput').classList.remove('hidden');
+                    
+                    let htmlContent = "";
+                    try {
+                        htmlContent = marked.parse(item.reportText);
+                    } catch (e) {
+                        htmlContent = `<pre style="white-space: pre-wrap; font-family: inherit;">${item.reportText}</pre>`;
+                    }
+                    document.getElementById('markdownOutput').innerHTML = htmlContent;
+                    currentReportHtml = htmlContent;
+                    
+                    if(item.scoreData) {
+                        const badge = document.getElementById('scoreBadge');
+                        badge.classList.remove('hidden');
+                        badge.innerText = `歷史紀錄評分: ${item.scoreData.score} (${item.scoreData.grade}級)`;
+                        badge.className = `px-2 py-1 rounded text-xs font-bold text-white block ${
+                            item.scoreData.grade === 'A' ? 'bg-green-600' : 
+                            item.scoreData.grade === 'B' ? 'bg-blue-600' : 
+                            item.scoreData.grade === 'C' ? 'bg-yellow-500' : 'bg-red-600'
+                        }`;
+                    }
+                }
+                
+                toggleHistoryModal();
+                showToast('已載入雲端歷史紀錄', 'success');
+            } catch(e) {
+                console.error(e);
+                showToast('讀取紀錄失敗', 'error');
+            }
+        }
+    </script>
+</body>
+</html>
